@@ -46,6 +46,34 @@ souvent que d'autres paires.
   d'autres transformations dérivées de la clé secrète, ce qui rend la même
   démarche impraticable.
 
+## Mini chiffrement symétrique et son attaque (`spn.py`)
+
+Un petit chiffrement construit comme l'AES : blocs de 16 bits, et à chaque tour un
+mélange avec la clé, une substitution (boîte S) et une permutation des bits. Puis
+l'attaque inverse : retrouver la clé sans la connaître, en les essayant toutes
+(force brute) à partir de quelques paires clair/chiffré connues.
+
+```bash
+python3 spn.py chiffrer 0x1234 --cle 2748     # un bloc de 16 bits
+python3 spn.py dechiffrer 0x.... --cle 2748
+python3 spn.py demo                           # temps de la force brute selon la taille de clé
+python3 -m unittest test_spn
+```
+
+Ce que montre la démonstration :
+
+- **La longueur de la clé** protège contre la force brute : chaque bit en plus double
+  le temps. Une clé de 16 bits tombe en moins d'une seconde ; à 128 bits, on estime
+  plus de 10²⁵ années avec ce programme.
+- **Le nombre de tours** protège contre les raccourcis plus malins que la force brute
+  (attaques différentielle et linéaire, non programmées ici). Il fait que changer un
+  seul bit du message modifie la moitié du chiffré (fonction `avalanche`).
+
+Limites : jouet pédagogique. Les blocs de 16 bits sont bien trop petits, la clé est
+dérivée avec SHA-256 pour simplifier, et il n'y a pas de mode d'enchaînement des blocs.
+À ne jamais utiliser pour protéger de vraies données : utilisez AES via une bibliothèque
+reconnue.
+
 ## Limites
 
 - Il faut un texte assez long : quelques phrases pour César, plusieurs centaines
