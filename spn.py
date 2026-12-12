@@ -5,9 +5,9 @@ Même squelette que l'AES, en miniature : des blocs de 16 bits, et à chaque tou
 un mélange avec la clé, une substitution et une permutation des bits. Sert à voir
 pourquoi retrouver la clé devient impossible quand elle grandit.
 Jouet pédagogique : ne protège aucune donnée réelle.
+Clé secrète : 32 bits.
 """
 import argparse
-import hashlib
 import random
 import time
 
@@ -37,12 +37,20 @@ def _permuter(etat):
 
 
 def cles_de_tour(cle, nb_tours):
-    """Une sous-clé de 16 bits par tour, plus une finale, dérivées de la clé secrète
-    avec SHA-256 (simplification : l'AES a sa propre méthode d'expansion)."""
-    return [
-        int.from_bytes(hashlib.sha256(f"{cle}:{t}".encode()).digest()[:2], "big")
-        for t in range(nb_tours + 1)
-    ]
+    """Une sous-clé de 16 bits par tour, plus une finale, prises dans la clé secrète de 32 bits.
+
+    Chaque sous-clé est une fenêtre de 16 bits de la clé, décalée de 4 bits à chaque
+    tour. Simplification volontaire (c'est le schéma d'un tutoriel classique) et aussi
+    une faiblesse : connaître une sous-clé révèle une partie de la clé. L'AES dérive
+    ses sous-clés avec un calcul bien plus complexe.
+    """
+    cle &= 0xFFFFFFFF
+    sous_cles = []
+    for tour in range(nb_tours + 1):
+        decalage = (4 * tour) % 32
+        tournee = ((cle << decalage) | (cle >> (32 - decalage))) & 0xFFFFFFFF
+        sous_cles.append(tournee >> 16)
+    return sous_cles
 
 
 def chiffrer_bloc(clair, cle, nb_tours=4):
@@ -87,6 +95,110 @@ def avalanche(nb_tours, essais=300, graine=0):
     return total / essais
 
 
+# --- Attaque différentielle -------------------------------------------------------
+# Idée : on chiffre des PAIRES de messages dont on choisit la différence (XOR). Certaines
+# différences se propagent à travers les tours avec une probabilité nettement supérieure
+# au hasard. En supposant la sous-clé du dernier tour, on « remonte » d'un cran le
+# chiffré : si la différence attendue apparaît bien plus souvent que pour les autres
+# suppositions, on a trouvé la sous-clé. On évite ainsi d'essayer les 2^32 clés.
+
+# DDT[a][b] : parmi les 16 entrées x de la boîte S, combien vérifient S(x) ^ S(x^a) == b.
+DDT = [[0] * 16 for _ in range(16)]
+for _a in range(16):
+    for _x in range(16):
+        DDT[_a][SBOX[_x] ^ SBOX[_x ^ _a]] += 1
+
+
+def _sorties_possibles(diff):
+    """Différences possibles en sortie d'une couche de boîtes S, avec leur probabilité."""
+    etats = {0: 1.0}
+    for i in range(4):
+        a = (diff >> (4 * i)) & 0xF
+        if a == 0:
+            continue
+        suivants = {}
+        for d, p in etats.items():
+            for b in range(1, 16):
+                if DDT[a][b]:
+                    suivants[d | (b << (4 * i))] = p * DDT[a][b] / 16
+        etats = suivants
+    return etats
+
+
+def chercher_caracteristique(diff_entree, garder=1000):
+    """Différence la plus probable juste avant le dernier tour (après 3 tours), pour une
+    différence d'entrée donnée. Retourne (probabilité, différence). Environ 1 s."""
+    distribution = {diff_entree: 1.0}
+    for _ in range(3):
+        suivante = {}
+        for d, p in distribution.items():
+            for sortie, q in _sorties_possibles(d).items():
+                u = _permuter(sortie)
+                suivante[u] = suivante.get(u, 0) + p * q
+        distribution = dict(sorted(suivante.items(), key=lambda kv: -kv[1])[:garder])
+    diff, proba = max(distribution.items(), key=lambda kv: kv[1])
+    return proba, diff
+
+
+# Deux caractéristiques trouvées avec chercher_caracteristique (différence d'entrée,
+# différence attendue avant le dernier tour). Ensemble, elles couvrent les 4 groupes de
+# 4 bits de la dernière sous-clé : la première les groupes 0 et 2, la seconde 0, 1 et 3.
+CARACTERISTIQUES = [(0x0B00, 0x0606), (0x0E00, 0x6066)]
+
+
+def _retrouver_groupes(oracle, diff_entree, diff_sortie, nb_paires, hasard):
+    """Devine les groupes de 4 bits de la dernière sous-clé touchés par `diff_sortie`.
+    Retourne {position du groupe: valeur} avec, pour chacun, le score du vainqueur."""
+    actifs = [i for i in range(4) if (diff_sortie >> (4 * i)) & 0xF]
+    inactifs = [i for i in range(4) if i not in actifs]
+    paires = []
+    for _ in range(nb_paires):
+        x = hasard.getrandbits(BITS_BLOC)
+        c1, c2 = oracle(x), oracle(x ^ diff_entree)
+        # Les groupes sans différence attendue doivent rester identiques : on écarte les autres paires.
+        if all(((c1 ^ c2) >> (4 * i)) & 0xF == 0 for i in inactifs):
+            paires.append((c1, c2))
+    scores = {}
+    for essai in range(16 ** len(actifs)):
+        valeurs = {pos: (essai >> (4 * k)) & 0xF for k, pos in enumerate(actifs)}
+        scores[essai] = sum(
+            all(
+                SBOX_INV[((c1 >> (4 * i)) & 0xF) ^ valeurs[i]]
+                ^ SBOX_INV[((c2 >> (4 * i)) & 0xF) ^ valeurs[i]]
+                == (diff_sortie >> (4 * i)) & 0xF
+                for i in actifs
+            )
+            for c1, c2 in paires
+        )
+    meilleur = max(scores, key=scores.get)
+    return {pos: ((meilleur >> (4 * k)) & 0xF, scores[meilleur]) for k, pos in enumerate(actifs)}
+
+
+def attaque_differentielle(oracle, nb_paires=3000, graine=0):
+    """Retrouve la clé de 32 bits d'un chiffrement à 4 tours dont on peut seulement
+    demander le chiffrement de messages de son choix (`oracle`).
+
+    1. Attaque différentielle : retrouve la dernière sous-clé (la moitié basse de la clé).
+    2. Force brute sur la moitié haute seulement (2^16 essais au lieu de 2^32).
+    Retourne (clé, nombre de chiffrements demandés), ou (None, ...) en cas d'échec.
+    """
+    hasard = random.Random(graine)
+    sous_cle = {}
+    for diff_entree, diff_sortie in CARACTERISTIQUES:
+        for pos, (valeur, score) in _retrouver_groupes(oracle, diff_entree, diff_sortie, nb_paires, hasard).items():
+            if pos not in sous_cle or score > sous_cle[pos][1]:
+                sous_cle[pos] = (valeur, score)
+    if len(sous_cle) < 4:
+        return None, 4 * nb_paires
+    derniere = sum(sous_cle[i][0] << (4 * i) for i in range(4))
+    connues = [(x, oracle(x)) for x in (0x1234, 0xBEEF, 0x0F0F)]
+    for haut in range(1 << 16):
+        cle = (haut << 16) | derniere
+        if all(chiffrer_bloc(x, cle) == c for x, c in connues):
+            return cle, 4 * nb_paires + len(connues)
+    return None, 4 * nb_paires + len(connues)
+
+
 def annees_pour_casser(bits_cle, essais_par_seconde):
     """Durée moyenne (en années) d'une force brute : on trouve la clé après la moitié des essais."""
     return (2 ** bits_cle / 2) / essais_par_seconde / (3600 * 24 * 365)
@@ -109,6 +221,27 @@ def demo(tailles=(8, 12, 16), nb_tours=4):
     print("\nChaque bit de clé en plus double la durée. L'AES utilise 128 bits ou plus.")
 
 
+def demo_differentielle(graine=1):
+    cle = random.Random(graine).getrandbits(32)
+    print("Attaque différentielle sur le mini-chiffrement (4 tours, clé de 32 bits)\n")
+    debut = time.perf_counter()
+    trouvee, requetes = attaque_differentielle(lambda x: chiffrer_bloc(x, cle))
+    duree = time.perf_counter() - debut
+    print(f"  clé réelle     : 0x{cle:08X}")
+    print(f"  clé retrouvée  : {'0x%08X' % trouvee if trouvee is not None else 'ÉCHEC'} en {duree:.1f} s")
+    print(f"  messages chiffrés demandés : {requetes}")
+    vitesse = mesurer_vitesse()
+    heures = (2 ** 31) / vitesse / 3600
+    print(f"\nForce brute sur 2^32 clés à {vitesse:,.0f} essais/s : environ {heures:.0f} heures en moyenne.")
+
+
+def mesurer_vitesse(essais=20000):
+    debut = time.perf_counter()
+    for cle in range(essais):
+        chiffrer_bloc(0x1234, cle)
+    return essais / (time.perf_counter() - debut)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sous = parser.add_subparsers(dest="action", required=True)
@@ -118,9 +251,12 @@ def main():
         p.add_argument("--cle", type=int, required=True)
         p.add_argument("--tours", type=int, default=4)
     sous.add_parser("demo", help="mesure le temps de la force brute selon la taille de clé")
+    sous.add_parser("demo-differentielle", help="casse une clé de 32 bits par attaque différentielle")
     args = parser.parse_args()
     if args.action == "demo":
         demo()
+    elif args.action == "demo-differentielle":
+        demo_differentielle()
     else:
         f = chiffrer_bloc if args.action == "chiffrer" else dechiffrer_bloc
         print(f"0x{f(args.bloc, args.cle, args.tours):04X}")

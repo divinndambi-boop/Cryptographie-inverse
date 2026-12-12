@@ -1,7 +1,8 @@
 import unittest
 
 from spn import (
-    SBOX, _permuter, avalanche, casser_cle, chiffrer_bloc, dechiffrer_bloc,
+    CARACTERISTIQUES, SBOX, _permuter, attaque_differentielle, avalanche, casser_cle,
+    chercher_caracteristique, chiffrer_bloc, dechiffrer_bloc,
 )
 
 
@@ -34,6 +35,20 @@ class TestMiniSPN(unittest.TestCase):
     def test_plus_de_tours_diffusent_mieux(self):
         self.assertLess(avalanche(1), 4)
         self.assertGreater(avalanche(4), 6)
+
+
+class TestAttaqueDifferentielle(unittest.TestCase):
+    def test_retrouve_la_cle_de_32_bits(self):
+        for cle in (0x2265B1F5, 0xDEADBEEF, 0x00000001, 0xFFFFFFFF):
+            trouvee, requetes = attaque_differentielle(lambda x, c=cle: chiffrer_bloc(x, c))
+            self.assertEqual(trouvee, cle)
+            self.assertLess(requetes, 20000)  # contre 2^32 essais pour la force brute
+
+    def test_la_recherche_retrouve_une_caracteristique_connue(self):
+        diff_entree, diff_sortie = CARACTERISTIQUES[0]
+        proba, diff = chercher_caracteristique(diff_entree)
+        self.assertEqual(diff, diff_sortie)
+        self.assertGreater(proba, 0.02)
 
 
 if __name__ == "__main__":

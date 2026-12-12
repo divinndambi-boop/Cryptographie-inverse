@@ -46,33 +46,52 @@ souvent que d'autres paires.
   d'autres transformations dérivées de la clé secrète, ce qui rend la même
   démarche impraticable.
 
-## Mini chiffrement symétrique et son attaque (`spn.py`)
+## Mini chiffrement symétrique et ses attaques (`spn.py`)
 
-Un petit chiffrement construit comme l'AES : blocs de 16 bits, et à chaque tour un
-mélange avec la clé, une substitution (boîte S) et une permutation des bits. Puis
-l'attaque inverse : retrouver la clé sans la connaître, en les essayant toutes
-(force brute) à partir de quelques paires clair/chiffré connues.
+Un petit chiffrement construit comme l'AES : blocs de 16 bits, clé de 32 bits, et à
+chaque tour un mélange avec la clé, une substitution (boîte S) et une permutation des
+bits. Deux attaques sans connaître la clé, à partir de messages que l'on peut faire
+chiffrer :
 
 ```bash
 python3 spn.py chiffrer 0x1234 --cle 2748     # un bloc de 16 bits
 python3 spn.py dechiffrer 0x.... --cle 2748
-python3 spn.py demo                           # temps de la force brute selon la taille de clé
+python3 spn.py demo                           # force brute : temps selon la taille de clé
+python3 spn.py demo-differentielle            # attaque différentielle sur une clé de 32 bits
 python3 -m unittest test_spn
 ```
 
-Ce que montre la démonstration :
+**1. Force brute** : on essaie toutes les clés. Chaque bit de clé en plus double le
+temps. Une clé de 16 bits tombe en moins d'une seconde ; à 128 bits, on estime plus de
+10²⁵ années avec ce programme.
 
-- **La longueur de la clé** protège contre la force brute : chaque bit en plus double
-  le temps. Une clé de 16 bits tombe en moins d'une seconde ; à 128 bits, on estime
-  plus de 10²⁵ années avec ce programme.
-- **Le nombre de tours** protège contre les raccourcis plus malins que la force brute
-  (attaques différentielle et linéaire, non programmées ici). Il fait que changer un
-  seul bit du message modifie la moitié du chiffré (fonction `avalanche`).
+**2. Attaque différentielle** (le « raccourci intelligent ») : on chiffre des *paires*
+de messages dont on choisit la différence (XOR). Certaines différences traversent les
+tours avec une probabilité bien supérieure au hasard (par exemple changer `0x0B00` dans
+le message produit `0x0606` avant le dernier tour dans 2,7 % des cas, contre 1/65536
+au hasard). Pour chaque supposition sur la dernière sous-clé, on « remonte » le dernier
+tour et on compte combien de paires donnent la différence attendue : la bonne
+supposition ressort nettement. Ensuite il ne reste que 2¹⁶ essais pour l'autre moitié
+de la clé.
 
-Limites : jouet pédagogique. Les blocs de 16 bits sont bien trop petits, la clé est
-dérivée avec SHA-256 pour simplifier, et il n'y a pas de mode d'enchaînement des blocs.
-À ne jamais utiliser pour protéger de vraies données : utilisez AES via une bibliothèque
-reconnue.
+| Clé de 32 bits | Messages chiffrés | Temps |
+|---|---|---|
+| Force brute | jusqu'à 2³² essais | environ 4 heures (en moyenne) |
+| Attaque différentielle | 12 000 | environ 0,5 s |
+
+Mesuré sur 100 clés aléatoires : 100 retrouvées. La fonction `chercher_caracteristique`
+calcule ces différences probables à partir de la table de la boîte S.
+
+**Ce que ça montre** : la longueur de la clé ne suffit pas. Ici le chiffrement n'a que
+4 tours et sa dérivation de sous-clés est faible (connaître la dernière sous-clé donne la
+moitié de la clé). L'AES répète plus de tours et dérive ses sous-clés de façon complexe,
+justement pour que de tels raccourcis ne marchent pas. La fonction `avalanche` montre
+l'effet des tours : changer 1 bit du message modifie environ la moitié du chiffré dès 4
+tours, mais pas avec 1 seul.
+
+Limites : jouet pédagogique. Les blocs de 16 bits sont bien trop petits et il n'y a pas
+de mode d'enchaînement des blocs. À ne jamais utiliser pour protéger de vraies données :
+utilisez l'AES via une bibliothèque reconnue.
 
 ## Limites
 
