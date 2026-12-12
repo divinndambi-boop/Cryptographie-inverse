@@ -125,11 +125,12 @@ def _sorties_possibles(diff):
     return etats
 
 
-def chercher_caracteristique(diff_entree, garder=1000):
-    """Différence la plus probable juste avant le dernier tour (après 3 tours), pour une
-    différence d'entrée donnée. Retourne (probabilité, différence). Environ 1 s."""
+def chercher_caracteristique(diff_entree, garder=1000, couches=3):
+    """Différence la plus probable juste avant le dernier tour (après `couches` tours,
+    3 pour un chiffrement à 4 tours), pour une différence d'entrée donnée.
+    Retourne (probabilité, différence). Environ 1 s."""
     distribution = {diff_entree: 1.0}
-    for _ in range(3):
+    for _ in range(couches):
         suivante = {}
         for d, p in distribution.items():
             for sortie, q in _sorties_possibles(d).items():

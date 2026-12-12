@@ -68,6 +68,15 @@ class TestSubstitution(unittest.TestCase):
         justesse = sum(a == o for a, o in zip(attendu, obtenu)) / len(attendu)
         self.assertGreater(justesse, 0.97, f"Clé trouvée : {cle_trouvee}\n{clair}")
 
+    def test_casse_substitution_sur_texte_inconnu(self):
+        # Texte absent du corpus d'apprentissage : on mesure la vraie capacité, pas la mémoire.
+        from defi import TEXTE_INCONNU
+        texte = TEXTE_INCONNU[:200]
+        cle = "QWERTYUIOPASDFGHJKLZXCVBNM"
+        _, clair = casser_substitution(substitution(texte, cle), graine=0)
+        attendu, obtenu = lettres(texte), lettres(clair)
+        self.assertGreater(sum(a == o for a, o in zip(attendu, obtenu)) / len(attendu), 0.95)
+
     def test_texte_trop_court(self):
         with self.assertRaises(ValueError):
             casser_substitution("A")

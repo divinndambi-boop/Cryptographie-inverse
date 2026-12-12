@@ -93,6 +93,31 @@ Limites : jouet pédagogique. Les blocs de 16 bits sont bien trop petits et il n
 de mode d'enchaînement des blocs. À ne jamais utiliser pour protéger de vraies données :
 utilisez l'AES via une bibliothèque reconnue.
 
+## Banc d'essai : jusqu'où ça marche (`defi.py`)
+
+`python3 defi.py` (environ 2,5 minutes) soumet les attaques à des cibles de plus en plus
+difficiles, avec un texte français **que les programmes n'ont jamais vu** (différent du
+corpus qui sert à leur apprentissage). Résultats mesurés :
+
+| Cible | Résultat |
+|---|---|
+| Vigenère, clé de 5 à 8 lettres, texte de ~145 lettres | 90 à 95 % de réussite |
+| Vigenère, clé de 14 lettres, texte de ~145 lettres | 22 % |
+| Vigenère, clé de 14 lettres, texte de ~300 / ~600 lettres | 90 % / 100 % |
+| Vigenère, clé de 20 lettres, texte de ~300 lettres | 62 % |
+| Substitution, ~60 lettres | 48 % des lettres justes |
+| Substitution, ~150 à ~400 lettres | plus de 99 % des lettres justes |
+| Mini-chiffrement à 4 tours, attaque différentielle | clé retrouvée |
+| Mini-chiffrement à 5 tours et plus | échec : il faudrait plus de messages qu'il n'en existe (blocs de 16 bits) |
+| AES-256 | rien à exploiter : le chiffré est indiscernable du hasard (indice de coïncidence 0,0039) |
+
+Leçons : plus la clé est longue par rapport au texte, moins il y a de lettres par
+colonne à analyser et plus l'attaque échoue ; les statistiques de la langue n'aident
+plus quand le chiffrement efface toute régularité (AES) ; et l'ajout de tours fait
+chuter la probabilité des chemins de différences (2,7 % à 4 tours, 0,2 % à 5 tours).
+Pour les tours, « impossible » signifie impossible avec cette attaque, sur ces blocs
+de 16 bits, pas impossible tout court.
+
 ## Limites
 
 - Il faut un texte assez long : quelques phrases pour César, plusieurs centaines
